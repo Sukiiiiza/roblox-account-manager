@@ -35,6 +35,22 @@ def is_running() -> bool:
     return "robloxplayerbeta.exe" in listing.stdout.lower()
 
 
+def roblox_pids() -> set[int]:
+    """Process IDs of every open Roblox player."""
+    try:
+        listing = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq RobloxPlayerBeta.exe", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, errors="replace", creationflags=_NO_WINDOW, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise core.AppError("Could not check whether Roblox is open.") from error
+    pids = set()
+    for line in listing.stdout.splitlines():
+        parts = [part.strip('"') for part in line.split('","')]
+        if len(parts) > 1 and parts[0].lower().strip('"') == "robloxplayerbeta.exe" and parts[1].isdigit():
+            pids.add(int(parts[1]))
+    return pids
+
+
 def close_all() -> str:
     """Close every Roblox player, including the hidden one it leaves in the background."""
     if not is_running():

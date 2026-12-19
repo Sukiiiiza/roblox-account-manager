@@ -93,6 +93,7 @@ class Account:
     status: str = "Not checked"
     robux: int | None = None  # from the last check
     last_played: float = 0  # when the app last launched it (seconds since 1970)
+    group: str = ""
 
 
 def default_data_file() -> Path:
@@ -105,7 +106,7 @@ def default_data_file() -> Path:
 _MAGIC = b"RBXAM2\0\0"  # marks a file that is locked with a password
 _SALT_SIZE = 16
 DEFAULT_SETTINGS = {"multi_roblox": False, "launcher": "", "auto_update": False,
-                    "auto_lock_minutes": 10}
+                    "auto_lock_minutes": 10, "theme": "dark"}
 
 
 def _hash_password(password: str, salt: bytes) -> bytes:

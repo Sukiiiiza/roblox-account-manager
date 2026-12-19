@@ -62,3 +62,10 @@ Logging out in the browser cancels that cookie. To add a second account, use a p
 - **Robux** fills in when you use **Check cookie** or **Check all**. **Last played** shows when this app last launched each account.
 - **Auto-lock** (Settings) hides the app after it is left alone for the time you pick (10 minutes at first) and asks for your password. Games keep running. Cancel closes the app. Press **Ctrl+L** to lock straight away.
 - **Update notice**: when a newer version is published, a blue **Get v…** button appears at the top. It opens the download page; nothing is downloaded or installed by itself. Unzip the new version over the old folder; your accounts are kept.
+
+## Themes, groups, reordering and auto-rejoin
+
+- **Theme** (Settings → Appearance): Dark, Light, or Match Windows. The password screen always follows Windows, because your choice is saved inside the locked file.
+- **Groups**: select accounts, choose **Set group**, and type a name such as `Alts`. Pick a group from the list at the top to show only it, with all of its accounts selected and ready to launch.
+- **Drag to reorder**: drag an account up or down the list. Clear the search and show All accounts first.
+- **Auto-rejoin**: tick it before **Launch game**. If one of those Roblox windows closes or crashes, the app launches that account into the same game again, about 10 seconds later. It stops for an account after 5 rejoins in an hour. Untick it, or use **Close all Roblox**, before closing Roblox on purpose. It does not notice when Roblox shows a "Disconnected" message but stays open.

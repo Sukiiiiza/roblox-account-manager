@@ -17,27 +17,50 @@ import login
 import player
 
 APP_NAME = "Roblox Account Manager"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 # GitHub repository ("owner/name") whose releases announce new versions. Empty turns the check off.
 UPDATE_REPO = "Sukiiiiza/roblox-account-manager"
 CLEAR_AFTER_SECONDS = 30
 LAUNCH_GAP_SECONDS = 8  # lets one Roblox window start before the next
 
-BACKGROUND = "#17181c"
-SURFACE = "#212329"
-RAISED = "#2d3038"
-TEXT = "#eceef2"
-MUTED = "#a0a6b2"
-ACCENT = "#2f6fed"
-ACCENT_HOVER = "#4a83f2"
-BAD = "#ff8a8a"
+THEMES = {
+    "dark": dict(BACKGROUND="#17181c", SURFACE="#212329", RAISED="#2d3038", HOVER="#3b3f49",
+                 TEXT="#eceef2", MUTED="#a0a6b2", DIM="#6b707b", ACCENT="#2f6fed",
+                 ACCENT_HOVER="#4a83f2", BAD="#ff8a8a", SELECTED="#2b4373",
+                 SELECTED_TEXT="#ffffff", DARK_MODE=True),
+    "light": dict(BACKGROUND="#f3f4f7", SURFACE="#ffffff", RAISED="#e2e5eb", HOVER="#d3d8e0",
+                  TEXT="#1b1d22", MUTED="#5a6170", DIM="#a3a8b3", ACCENT="#2f6fed",
+                  ACCENT_HOVER="#1f5bd6", BAD="#c62828", SELECTED="#cddcfb",
+                  SELECTED_TEXT="#10131a", DARK_MODE=False),
+}
+THEME_NAMES = {"Dark": "dark", "Light": "light", "Match Windows": "system"}
+
+
+def windows_uses_light() -> bool:
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 1
+    except OSError:
+        return False
+
+
+def set_theme(name: str) -> None:
+    """Switch the colors used by every window made from now on."""
+    if name == "system":
+        name = "light" if windows_uses_light() else "dark"
+    globals().update(THEMES.get(name, THEMES["dark"]))
+
+
+set_theme("dark")
 FONT = "Segoe UI"
 
 
 def dark_title_bar(window) -> None:
     window.update_idletasks()
     handle = ctypes.windll.user32.GetParent(window.winfo_id())
-    on = ctypes.c_int(1)
+    on = ctypes.c_int(1 if DARK_MODE else 0)
     ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 20, ctypes.byref(on), 4)
 
 
@@ -54,11 +77,11 @@ def apply_style(root: tk.Tk, scale: float) -> None:
 
     style.configure("TButton", background=RAISED, foreground=TEXT, borderwidth=0,
                     focuscolor=ACCENT_HOVER, padding=(14, 7))
-    style.map("TButton", background=[("disabled", SURFACE), ("active", "#3b3f49")],
-              foreground=[("disabled", "#6b707b")])
+    style.map("TButton", background=[("disabled", SURFACE), ("active", HOVER)],
+              foreground=[("disabled", DIM)])
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", focuscolor="#ffffff")
     style.map("Accent.TButton", background=[("disabled", SURFACE), ("active", ACCENT_HOVER)],
-              foreground=[("disabled", "#6b707b")])
+              foreground=[("disabled", DIM)])
     style.configure("TEntry", fieldbackground=SURFACE, foreground=TEXT, insertcolor=TEXT, padding=7)
     style.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
               darkcolor=[("focus", ACCENT)])
@@ -66,10 +89,11 @@ def apply_style(root: tk.Tk, scale: float) -> None:
                     arrowcolor=TEXT, insertcolor=TEXT, padding=7)
     style.map("TCombobox", fieldbackground=[("readonly", SURFACE)], bordercolor=[("focus", ACCENT)],
               lightcolor=[("focus", ACCENT)], darkcolor=[("focus", ACCENT)],
-              selectbackground=[("focus", "#2b4373")], selectforeground=[("focus", "#ffffff")])
+              selectbackground=[("focus", SELECTED)], selectforeground=[("focus", SELECTED_TEXT)])
     root.option_add("*TCombobox*Listbox.background", SURFACE)
     root.option_add("*TCombobox*Listbox.foreground", TEXT)
-    root.option_add("*TCombobox*Listbox.selectBackground", "#2b4373")
+    root.option_add("*TCombobox*Listbox.selectBackground", SELECTED)
+    root.option_add("*TCombobox*Listbox.selectForeground", SELECTED_TEXT)
     root.option_add("*TCombobox*Listbox.font", (FONT, 10))
     style.configure("TCheckbutton", background=BACKGROUND, foreground=MUTED,
                     indicatorbackground=SURFACE, indicatorforeground=TEXT)
@@ -78,13 +102,13 @@ def apply_style(root: tk.Tk, scale: float) -> None:
 
     style.configure("Treeview", background=SURFACE, fieldbackground=SURFACE, foreground=TEXT,
                     rowheight=int(58 * scale), borderwidth=0)
-    style.map("Treeview", background=[("selected", "#2b4373")], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", SELECTED)], foreground=[("selected", SELECTED_TEXT)])
     style.configure("Treeview.Heading", background=BACKGROUND, foreground=MUTED, relief="flat",
                     padding=(8, 6))
     style.map("Treeview.Heading", background=[("active", BACKGROUND)])
     style.configure("Vertical.TScrollbar", background=RAISED, troughcolor=SURFACE, borderwidth=0,
                     arrowcolor=MUTED)
-    style.map("Vertical.TScrollbar", background=[("disabled", SURFACE), ("active", "#3b3f49")],
+    style.map("Vertical.TScrollbar", background=[("disabled", SURFACE), ("active", HOVER)],
               arrowcolor=[("disabled", SURFACE)], bordercolor=[("disabled", SURFACE)],
               lightcolor=[("disabled", SURFACE)], darkcolor=[("disabled", SURFACE)])
 
@@ -315,6 +339,14 @@ class SettingsDialog(tk.Toplevel):
         if app.updating:
             self.update_button.state(["disabled"])
 
+        self._section("Appearance", "Choose light or dark, or follow your Windows setting.")
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text="Theme").pack(side="left")
+        self.theme = ttk.Combobox(row, values=list(THEME_NAMES), state="readonly", width=16)
+        self.theme.set(next(k for k, v in THEME_NAMES.items() if v == settings["theme"]))
+        self.theme.pack(side="left", padx=(8, 0))
+
         self._section("Auto-lock", "Locks the app after you leave it alone for a while. You need "
                       "your password to open it again. Games keep running.")
         row = ttk.Frame(self)
@@ -367,6 +399,7 @@ class SettingsDialog(tk.Toplevel):
                 "Close all Roblox", "Close every Roblox window now? You will leave any game you are in.",
                 icon="warning", default="no", parent=self):
             return
+        self.app.watched.clear()  # closing on purpose must not trigger auto-rejoin
 
         def done(result) -> None:
             self.app.say(str(result))
@@ -467,9 +500,11 @@ class SettingsDialog(tk.Toplevel):
             return
         self.app.store.settings.update(
             multi_roblox=self.multi.get(), launcher=launcher, auto_update=self.auto.get(),
-            auto_lock_minutes=self.lock_choices[self.lock_after.get()])
+            auto_lock_minutes=self.lock_choices[self.lock_after.get()],
+            theme=THEME_NAMES[self.theme.get()])
         self.app.save()
         self.app.say("Settings saved.")
+        self.app.apply_theme()
         self.app.apply_multi()
         self.destroy()
 
@@ -532,10 +567,17 @@ class App:
         self.updating = False
         self.launching = False
         self.last_selection: set[str] = set()
+        self.watched: dict[int, tuple[int, core.Game]] = {}  # Roblox process -> (account, game)
+        self.rejoins: dict[int, list[float]] = {}
+        self.pending_rejoin: list[tuple[int, core.Game]] = []
+        self.drag_item: str | None = None
+        self.dragged = False
 
         root.title(APP_NAME)
-        root.geometry(f"{int(820 * self.scale)}x{int(560 * self.scale)}")
-        root.minsize(int(700 * self.scale), int(420 * self.scale))
+        root.geometry(f"{int(900 * self.scale)}x{int(580 * self.scale)}")
+        root.minsize(int(800 * self.scale), int(440 * self.scale))
+        set_theme(store.settings["theme"])
+        apply_style(root, self.scale)
         self._build()
         dark_title_bar(root)
 
@@ -546,6 +588,7 @@ class App:
         for event in ("<KeyPress>", "<ButtonPress>", "<Motion>", "<MouseWheel>"):
             root.bind_all(event, self._active, add="+")
         self.root.after(5000, self._lock_timer)
+        self.root.after(10000, self._watch)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         for account in store.accounts:
@@ -569,6 +612,9 @@ class App:
         top = ttk.Frame(page)
         top.pack(fill="x")
         ttk.Label(top, text="Accounts", style="Title.TLabel").pack(side="left")
+        self.group_filter = ttk.Combobox(top, state="readonly", width=16)
+        self.group_filter.pack(side="left", padx=(16, 0))
+        self.group_filter.bind("<<ComboboxSelected>>", lambda _: self._pick_group())
         ttk.Button(top, text="Add account", style="Accent.TButton",
                    command=lambda: AddDialog(self)).pack(side="right")
         ttk.Button(top, text="Settings", command=lambda: SettingsDialog(self)).pack(
@@ -581,7 +627,8 @@ class App:
         self.search = tk.StringVar()
         self.search.trace_add("write", lambda *_: self.refresh())
         ttk.Entry(top, textvariable=self.search, width=18).pack(side="right", padx=(6, 12))
-        ttk.Label(top, text="Search", style="Muted.TLabel").pack(side="right")
+        self.search_label = ttk.Label(top, text="Search", style="Muted.TLabel")
+        self.search_label.pack(side="right")
 
         # Packed from the bottom up, so the list gives way first in a small window.
         self.status = ttk.Label(page, style="Muted.TLabel")
@@ -601,6 +648,9 @@ class App:
         self._update_favorites()
         self.launch_button = ttk.Button(play, text="Launch game", command=self.launch)
         self.launch_button.pack(side="right")
+        self.rejoin = tk.BooleanVar(value=False)
+        self.rejoin.trace_add("write", lambda *_: self._rejoin_changed())
+        ttk.Checkbutton(play, text="Auto-rejoin", variable=self.rejoin).pack(side="right", padx=(0, 10))
         self.home_button = ttk.Button(play, text="Open Roblox home", command=self.open_home)
         self.home_button.pack(side="right", padx=(0, 8))
 
@@ -609,14 +659,15 @@ class App:
         self.single_buttons: list[ttk.Button] = []  # these need exactly one account
         self.account_buttons = [self.launch_button, self.home_button]
         for text, command in (("Copy cookie", self.copy_cookie), ("Check cookie", self.check),
-                              ("Edit note", self.edit_note), ("Remove", self.remove)):
+                              ("Edit note", self.edit_note), ("Set group", self.set_group),
+                              ("Remove", self.remove)):
             button = ttk.Button(actions, text=text, command=command)
             button.pack(side="right" if text == "Remove" else "left", padx=(0, 0 if text == "Remove" else 8))
             self.account_buttons.append(button)
             if text in ("Copy cookie", "Edit note"):
                 self.single_buttons.append(button)
 
-        holder = tk.Frame(page, bg=SURFACE)
+        holder = self.holder = tk.Frame(page, bg=SURFACE)
         holder.pack(fill="both", expand=True, pady=(16, 0))
         self.tree = ttk.Treeview(holder, columns=("name", "note", "robux", "played", "status"),
                                  selectmode="extended")
@@ -634,6 +685,9 @@ class App:
         scrollbar.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda _: self._selection_changed())
+        self.tree.bind("<ButtonPress-1>", self._drag_start, add="+")
+        self.tree.bind("<B1-Motion>", self._drag_move)
+        self.tree.bind("<ButtonRelease-1>", self._drag_end, add="+")
         self.tree.bind("<Control-a>", lambda _: self.tree.selection_set(self.tree.get_children()))
         self.empty = ttk.Label(holder, style="Empty.TLabel", justify="center")
 
@@ -641,14 +695,21 @@ class App:
         selected = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         wanted = self.search.get().strip().lower()
+        group = self._current_group()
+        groups = sorted({a.group for a in self.store.accounts if a.group}, key=str.lower)
+        self.group_filter.configure(values=["All accounts", *groups])
+        if group and group not in groups:
+            group = None
+        self.group_filter.set(group or "All accounts")
         for account in self.store.accounts:
-            haystack = f"{account.display_name} {account.username} {account.note}".lower()
-            if wanted not in haystack:
+            haystack = f"{account.display_name} {account.username} {account.note} {account.group}".lower()
+            if wanted not in haystack or (group and account.group != group):
                 continue
             self.tree.insert(
                 "", "end", iid=str(account.user_id),
                 image=self.avatars.get(account.user_id, ""),
-                values=(f"{account.display_name}\n@{account.username}", account.note,
+                values=(f"{account.display_name}\n@{account.username}"
+                        + (f"  ·  {account.group}" if account.group else ""), account.note,
                         "–" if account.robux is None else f"R$ {account.robux:,}",
                         when(account.last_played), account.status),
                 tags=("expired",) if account.status == "Expired" else ())
@@ -656,7 +717,7 @@ class App:
         if self.tree.get_children():
             self.empty.place_forget()
         else:
-            self.empty.configure(text="No accounts match your search." if self.store.accounts
+            self.empty.configure(text="No accounts match your search or group." if self.store.accounts
                                  else "No accounts yet.\nChoose Add account to import your first cookie.")
             self.empty.place(relx=0.5, rely=0.5, anchor="center")
         self._update_buttons()
@@ -974,7 +1035,8 @@ class App:
                 return
             version, self.update_page = found
             self.app_update_button.configure(text=f"Get v{version}")
-            self.app_update_button.pack(side="left", padx=(16, 0))
+            self.app_update_button.pack(side="left", padx=(16, 0), before=self.group_filter)
+            self.search_label.pack_forget()  # makes room in a narrow window
             self.say(f"Version {version} of the account manager is out. You have {APP_VERSION}.")
         self.run_task(lambda: core.check_for_app_update(UPDATE_REPO, APP_VERSION), done, lambda _: None)
 
@@ -997,8 +1059,8 @@ class App:
         self.store.last_place = self.place.get().strip()
         self._open_roblox(game)
 
-    def _open_roblox(self, game: core.Game | None) -> None:
-        accounts = self.selected_all()
+    def _open_roblox(self, game: core.Game | None, accounts: list | None = None) -> None:
+        accounts = list(accounts) if accounts else self.selected_all()
         if not accounts:
             self.say("Select an account first.")
             return
@@ -1016,6 +1078,7 @@ class App:
             return
         self.launching = True
         problems: list[str] = []
+        track = game is not None and self.rejoin.get()
 
         def work(client):
             place_id, link_code = (game.place_id, game.link_code) if game else (None, "")
@@ -1027,7 +1090,8 @@ class App:
                 self.results.put((self.say, f"Joining {name}…"))
             if multi:
                 player.prepare_for_multi(lambda text: self.results.put((self.say, text)))
-            return core.build_launch_uri(client.login_ticket(), place_id, link_code, follow)
+            before = player.roblox_pids() if track else None
+            return core.build_launch_uri(client.login_ticket(), place_id, link_code, follow), before
 
         def finish(text: str) -> None:
             self.launching = False
@@ -1052,12 +1116,15 @@ class App:
             count = f" ({total - len(accounts)} of {total})" if total > 1 else ""
             self.say(f"Launching as {account.display_name}{count}…")
 
-            def done(link):
+            def done(result):
+                link, before = result
                 try:
                     player.open_link(link, self.store.settings["launcher"])
                 except core.AppError as error:
                     finish(str(error))
                     return
+                if before is not None:
+                    self._find_new_window(account.user_id, game, before)
                 account.last_played = time.time()
                 self.save()
                 self.refresh()
@@ -1082,6 +1149,132 @@ class App:
 
         self._update_buttons()
         next_account()
+
+    # ---- themes ----------------------------------------------------------
+
+    def apply_theme(self) -> None:
+        set_theme(self.store.settings["theme"])
+        apply_style(self.root, self.scale)
+        self.holder.configure(bg=SURFACE)
+        self.tree.tag_configure("expired", foreground=BAD)
+        dark_title_bar(self.root)
+        for box in (self.place_box, self.group_filter):  # their lists may already exist
+            try:
+                listbox = self.root.tk.eval(f"ttk::combobox::PopdownWindow {box}") + ".f.l"
+                self.root.tk.call(listbox, "configure", "-background", SURFACE, "-foreground", TEXT,
+                                  "-selectbackground", SELECTED, "-selectforeground", SELECTED_TEXT)
+            except tk.TclError:
+                pass
+
+    # ---- groups ----------------------------------------------------------
+
+    def _current_group(self) -> str | None:
+        value = self.group_filter.get()
+        return None if value in ("", "All accounts") else value
+
+    def _pick_group(self) -> None:
+        self.refresh()
+        if self._current_group():
+            self.tree.selection_set(self.tree.get_children())
+            self.say(f"Showing {self._current_group()}. All {len(self.tree.get_children())} are selected.")
+
+    def set_group(self) -> None:
+        accounts = self.selected_all()
+        if not accounts:
+            return
+        groups = sorted({a.group for a in self.store.accounts if a.group}, key=str.lower)
+        hint = f"\nYour groups: {', '.join(groups)}" if groups else ""
+        name = simpledialog.askstring(
+            "Set group", f"Group for {len(accounts)} account{'s' if len(accounts) > 1 else ''}. "
+            f"Leave it empty to remove the group.{hint}",
+            initialvalue=accounts[0].group if len(accounts) == 1 else "", parent=self.root)
+        if name is None:
+            return
+        name = name.strip()[:30]
+        match = next((g for g in groups if g.lower() == name.lower()), name)  # reuse existing spelling
+        for account in accounts:
+            account.group = match
+        self.save()
+        self.refresh()
+        self.say(f"Put {len(accounts)} in {match}." if match else "Removed from the group.")
+
+    # ---- drag to reorder -------------------------------------------------
+
+    def _drag_start(self, event) -> None:
+        self.dragged = False
+        self.drag_item = None if event.state & 0x0005 else (self.tree.identify_row(event.y) or None)
+
+    def _drag_move(self, event):
+        if not self.drag_item:
+            return None
+        target = self.tree.identify_row(event.y)
+        if target and target != self.drag_item:
+            if self.search.get().strip() or self._current_group():
+                self.say("Clear the search and show All accounts to change the order.")
+                self.drag_item = None
+                return "break"
+            self.tree.move(self.drag_item, "", self.tree.index(target))
+            self.dragged = True
+        return "break"  # dragging moves the account instead of selecting a range
+
+    def _drag_end(self, _event) -> None:
+        if self.dragged:
+            order = {int(item): i for i, item in enumerate(self.tree.get_children())}
+            self.store.accounts.sort(key=lambda a: order.get(a.user_id, len(order)))
+            self.save()
+            self.say("New order saved.")
+        self.drag_item, self.dragged = None, False
+
+    # ---- auto-rejoin -----------------------------------------------------
+
+    def _rejoin_changed(self) -> None:
+        if self.rejoin.get():
+            self.say("Auto-rejoin is on for games you launch from now on. If one of those Roblox "
+                     "windows closes or crashes, that account joins the same game again.")
+        else:
+            self.watched.clear()
+            self.pending_rejoin.clear()
+            self.say("Auto-rejoin is off.")
+
+    def _find_new_window(self, user_id: int, game: core.Game, before: set, tries: int = 20) -> None:
+        """Remember which new Roblox process belongs to this launch."""
+        def done(pids: set) -> None:
+            new = pids - before - set(self.watched)
+            if new:
+                self.watched[min(new)] = (user_id, game)
+            elif tries > 1 and self.rejoin.get():
+                self.root.after(3000, lambda: self._find_new_window(user_id, game, before, tries - 1))
+        self.run_task(player.roblox_pids, done, lambda _: None)
+
+    def _watch(self) -> None:
+        def done(pids: set) -> None:
+            for pid, (user_id, game) in list(self.watched.items()):
+                if pid not in pids:
+                    del self.watched[pid]
+                    if self.rejoin.get():
+                        self.pending_rejoin.append((user_id, game))
+            self._next_rejoin()
+            self.root.after(10000, self._watch)
+
+        if self.watched or self.pending_rejoin:
+            self.run_task(player.roblox_pids, done, lambda _: self.root.after(10000, self._watch))
+        else:
+            self.root.after(10000, self._watch)
+
+    def _next_rejoin(self) -> None:
+        if not self.pending_rejoin or self.launching or self.updating or self.locked:
+            return  # tried again on the next tick
+        user_id, game = self.pending_rejoin.pop(0)
+        account = self.store.get(user_id)
+        if account is None or not self.rejoin.get():
+            return
+        recent = [t for t in self.rejoins.get(user_id, []) if time.time() - t < 3600]
+        if len(recent) >= 5:
+            self.say(f"{account.display_name} closed 5 times this hour, so auto-rejoin stopped for it.")
+            return
+        self.rejoins[user_id] = recent + [time.time()]
+        self.say(f"{account.display_name}'s Roblox closed. Rejoining…")
+        self._open_roblox(game, [account])
 
     def edit_note(self) -> None:
         account = self.selected()
@@ -1190,6 +1383,7 @@ def main() -> None:
         return
 
     store = core.Store(core.default_data_file())
+    set_theme("system")  # the real choice is saved encrypted, so it is read after unlocking
     apply_style(root, root.winfo_fpixels("1i") / 96)
     try:
         if not unlock(root, store):
