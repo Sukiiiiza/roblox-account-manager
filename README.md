@@ -13,7 +13,7 @@ The first time, you create a password. You enter it every time you open the app.
 - **Check cookie**: asks Roblox whether the cookie still works.
 - **Launch game**: opens the Roblox player logged in as the selected account.
 - **Open Roblox home**: opens the Roblox player at its home screen as the selected account.
-- **Settings**:
+- **Settings** has categories on the left: Playing, Roblox updates, Appearance, Security and Backup:
   - **Multi Roblox** keeps several Roblox windows open. Turn it on with Roblox closed, and leave this app open while you play. Roblox does not officially support it, and an update could break it. **Close all Roblox** also closes the hidden Roblox that stays in the background after you close its window. If Roblox needs an update, the app installs it before launching, because Roblox's own updater closes your other windows.
   - **Custom launcher** opens Roblox through another `.exe`, such as Bloxstrap. It receives a login link for your account, so only use one you trust.
   - **Roblox updates** checks when you open the app and installs the official update. It only runs an installer signed by Roblox Corporation, and never while Roblox is open.

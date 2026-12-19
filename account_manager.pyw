@@ -17,7 +17,7 @@ import login
 import player
 
 APP_NAME = "Roblox Account Manager"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 # GitHub repository ("owner/name") whose releases announce new versions. Empty turns the check off.
 UPDATE_REPO = "Sukiiiiza/roblox-account-manager"
 CLEAR_AFTER_SECONDS = 30
@@ -82,6 +82,11 @@ def apply_style(root: tk.Tk, scale: float) -> None:
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", focuscolor="#ffffff")
     style.map("Accent.TButton", background=[("disabled", SURFACE), ("active", ACCENT_HOVER)],
               foreground=[("disabled", DIM)])
+    style.configure("Nav.TButton", background=BACKGROUND, foreground=MUTED, anchor="w",
+                    padding=(12, 8))
+    style.map("Nav.TButton", background=[("active", SURFACE)], foreground=[("active", TEXT)])
+    style.configure("NavOn.TButton", background=RAISED, foreground=TEXT, anchor="w", padding=(12, 8))
+    style.map("NavOn.TButton", background=[("active", RAISED)])
     style.configure("TEntry", fieldbackground=SURFACE, foreground=TEXT, insertcolor=TEXT, padding=7)
     style.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
               darkcolor=[("focus", ACCENT)])
@@ -296,30 +301,50 @@ class PasswordDialog(tk.Toplevel):
 
 
 class SettingsDialog(tk.Toplevel):
+    PAGES = ("Playing", "Roblox updates", "Appearance", "Security", "Backup")
+
     def __init__(self, app: "App"):
         super().__init__(app.root, bg=BACKGROUND, padx=22, pady=18)
         self.app = app
         settings = app.store.settings
-        self.wrap = int(500 * app.scale)
+        self.wrap = int(430 * app.scale)
         self.title("Settings")
         self.transient(app.root)
         self.resizable(False, False)
         ttk.Label(self, text="Settings", style="Title.TLabel").pack(anchor="w")
 
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, pady=(12, 0))
+        sidebar = ttk.Frame(body)
+        sidebar.pack(side="left", fill="y", padx=(0, 18))
+        content = ttk.Frame(body)
+        content.pack(side="left", fill="both", expand=True)
+        self.pages: dict[str, ttk.Frame] = {}
+        self.nav: dict[str, ttk.Button] = {}
+        for name in self.PAGES:
+            page = ttk.Frame(content)
+            page.grid(row=0, column=0, sticky="nsew")  # all in one cell: the window fits the biggest
+            self.pages[name] = page
+            button = ttk.Button(sidebar, text=name, style="Nav.TButton", width=16,
+                                command=lambda n=name: self.show_page(n))
+            button.pack(fill="x", pady=(0, 4))
+            self.nav[name] = button
+
+        # Playing
+        page = self.pages["Playing"]
         self.multi = tk.BooleanVar(value=settings["multi_roblox"])
-        self._section("Multi Roblox", "Keeps several Roblox windows open at once. Close Roblox before "
-                      "turning this on, and leave this app open while you play. Roblox does not "
-                      "officially support it.")
-        row = ttk.Frame(self)
+        self._section(page, "Multi Roblox", "Keeps several Roblox windows open at once. Close Roblox "
+                      "before turning this on, and leave this app open while you play. Roblox does "
+                      "not officially support it.", first=True)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
         ttk.Checkbutton(row, text="Allow more than one Roblox window",
                         variable=self.multi).pack(side="left")
         ttk.Button(row, text="Close all Roblox", command=self._close_roblox).pack(side="right")
-
-        self._section("Custom launcher", "Opens Roblox through another program, such as Bloxstrap. Leave "
-                      "it empty for normal Roblox. The program can log in as your account, so only "
-                      "choose one you trust.")
-        row = ttk.Frame(self)
+        self._section(page, "Custom launcher", "Opens Roblox through another program, such as "
+                      "Bloxstrap. Leave it empty for normal Roblox. The program can log in as your "
+                      "account, so only choose one you trust.")
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
         self.launcher = ttk.Entry(row)
         self.launcher.insert(0, settings["launcher"])
@@ -328,28 +353,35 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(row, text="Clear", command=lambda: self.launcher.delete(0, "end")).pack(
             side="left", padx=(8, 0))
 
+        # Roblox updates
+        page = self.pages["Roblox updates"]
         self.auto = tk.BooleanVar(value=settings["auto_update"])
-        self._section("Roblox updates", "Checks each time you open this app, and installs the official "
-                      "update if Roblox is closed.")
-        row = ttk.Frame(self)
+        self._section(page, "Roblox updates", "Checks each time you open this app, and installs the "
+                      "official update if Roblox is closed.", first=True)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
         ttk.Checkbutton(row, text="Update Roblox automatically", variable=self.auto).pack(side="left")
         self.update_button = ttk.Button(row, text="Update now", command=self._update)
         self.update_button.pack(side="right")
         if app.updating:
             self.update_button.state(["disabled"])
+        self._section(page, "This app", f"You have version {APP_VERSION}. When a newer version is "
+                      "out, a blue button appears at the top of the main window.")
 
-        self._section("Appearance", "Choose light or dark, or follow your Windows setting.")
-        row = ttk.Frame(self)
+        # Appearance
+        page = self.pages["Appearance"]
+        self._section(page, "Theme", "Choose light or dark, or follow your Windows setting.", first=True)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
-        ttk.Label(row, text="Theme").pack(side="left")
         self.theme = ttk.Combobox(row, values=list(THEME_NAMES), state="readonly", width=16)
         self.theme.set(next(k for k, v in THEME_NAMES.items() if v == settings["theme"]))
-        self.theme.pack(side="left", padx=(8, 0))
+        self.theme.pack(side="left")
 
-        self._section("Auto-lock", "Locks the app after you leave it alone for a while. You need "
-                      "your password to open it again. Games keep running.")
-        row = ttk.Frame(self)
+        # Security
+        page = self.pages["Security"]
+        self._section(page, "Auto-lock", "Locks the app after you leave it alone for a while. You "
+                      "need your password to open it again. Games keep running.", first=True)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
         ttk.Label(row, text="Lock after").pack(side="left")
         self.lock_choices = {"Never": 0, "2 minutes": 2, "5 minutes": 5, "10 minutes": 10,
@@ -360,31 +392,49 @@ class SettingsDialog(tk.Toplevel):
         self.lock_after.set(current)
         self.lock_after.pack(side="left", padx=(8, 0))
         ttk.Button(row, text="Lock now", command=lambda: (self.destroy(), app.lock())).pack(side="right")
+        self._section(page, "Password", "You enter it to open the app, copy a cookie and make a "
+                      "backup. It cannot be recovered if you forget it.")
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Button(row, text="Change password", command=self._password).pack(side="left")
 
-        self._section("Backup", "Saves an encrypted copy of your accounts, for example on a USB "
-                      "drive. It opens on any PC with your app password, so keep the file somewhere "
-                      "safe. Restoring adds the accounts in the backup to your list.")
-        row = ttk.Frame(self)
+        # Backup
+        page = self.pages["Backup"]
+        self._section(page, "Backup", "Saves an encrypted copy of your accounts and favorites, for "
+                      "example on a USB drive. It opens on any PC with your app password, so keep "
+                      "the file somewhere safe.", first=True)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(6, 0))
         ttk.Button(row, text="Back up…", command=self._backup).pack(side="left")
-        ttk.Button(row, text="Restore…", command=self._restore).pack(side="left", padx=(8, 0))
+        self._section(page, "Restore", "Adds the accounts in a backup to your list. Accounts you "
+                      "already have are updated, and nothing is deleted.")
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Button(row, text="Restore…", command=self._restore).pack(side="left")
 
-        self.message = ttk.Label(self, style="Muted.TLabel", wraplength=self.wrap)
+        self.message = ttk.Label(self, style="Muted.TLabel", wraplength=int(600 * app.scale))
         self.message.pack(anchor="w", pady=(14, 0))
         buttons = ttk.Frame(self)
         buttons.pack(fill="x", pady=(10, 0))
         ttk.Button(buttons, text="Save", style="Accent.TButton", command=self._save).pack(side="right")
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(0, 8))
-        ttk.Button(buttons, text="Change password", command=self._password).pack(side="left")
         self.bind("<Escape>", lambda _: self.destroy())
+        self.show_page(getattr(app, "settings_page", self.PAGES[0]))
         self.geometry(f"+{app.root.winfo_rootx() + 60}+{app.root.winfo_rooty() + 10}")
         dark_title_bar(self)
         self.grab_set()
         self.focus_set()
 
-    def _section(self, title: str, text: str) -> None:
-        ttk.Label(self, text=title, font=(FONT, 11, "bold")).pack(anchor="w", pady=(16, 0))
-        ttk.Label(self, text=text, style="Muted.TLabel", wraplength=self.wrap,
+    def show_page(self, name: str) -> None:
+        self.pages[name].tkraise()
+        for page, button in self.nav.items():
+            button.configure(style="NavOn.TButton" if page == name else "Nav.TButton")
+        self.app.settings_page = name  # opens here next time
+
+    def _section(self, parent, title: str, text: str, first: bool = False) -> None:
+        ttk.Label(parent, text=title, font=(FONT, 11, "bold")).pack(
+            anchor="w", pady=(0 if first else 18, 0))
+        ttk.Label(parent, text=text, style="Muted.TLabel", wraplength=self.wrap,
                   justify="left").pack(anchor="w", pady=(2, 0))
 
     def _browse(self) -> None:
