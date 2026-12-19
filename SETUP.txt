@@ -1,0 +1,19 @@
+ROBLOX ACCOUNT MANAGER - SETUP
+
+You need Windows, and Python 3 (made and tested with Python 3.14).
+
+1. Unzip this whole folder somewhere you will keep it, such as Documents.
+   Do not run it from inside the zip.
+2. If you do not have Python, install the latest Python 3 from https://www.python.org
+3. Double-click "Start Account Manager.bat".
+4. Create a password. You enter it each time you open the app.
+   It cannot be recovered, so save it somewhere safe.
+5. Click "Add account" and choose "Log in with Roblox".
+
+STAY SAFE
+- Never send anyone your cookie, accounts.dat or a backup file.
+- Only use a copy you got directly from someone you trust.
+- This is not an official Roblox app. Multi Roblox is not officially
+  supported by Roblox and may stop working after an update.
+
+README.md explains every feature.
