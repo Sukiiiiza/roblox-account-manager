@@ -17,7 +17,7 @@ import login
 import player
 
 APP_NAME = "Roblox Account Manager"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 # GitHub repository ("owner/name") whose releases announce new versions. Empty turns the check off.
 UPDATE_REPO = "Sukiiiiza/roblox-account-manager"
 CLEAR_AFTER_SECONDS = 30
@@ -81,6 +81,10 @@ def apply_style(root: tk.Tk, scale: float) -> None:
               foreground=[("disabled", DIM)])
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", focuscolor="#ffffff")
     style.map("Accent.TButton", background=[("disabled", SURFACE), ("active", ACCENT_HOVER)],
+              foreground=[("disabled", DIM)])
+    style.configure("TMenubutton", background=RAISED, foreground=TEXT, padding=(14, 7),
+                    arrowcolor=TEXT)
+    style.map("TMenubutton", background=[("active", HOVER), ("disabled", SURFACE)],
               foreground=[("disabled", DIM)])
     style.configure("Nav.TButton", background=BACKGROUND, foreground=MUTED, anchor="w",
                     padding=(12, 8))
@@ -252,6 +256,12 @@ class ImportDialog(tk.Toplevel):
         scroll.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
 
+        code_row = ttk.Frame(self)
+        code_row.pack(fill="x", pady=(10, 0))
+        ttk.Label(code_row, text="2-step code (only if an account asks for one)").pack(side="left")
+        self.code = ttk.Entry(code_row, width=10)
+        self.code.pack(side="left", padx=(8, 0))
+
         self.message = ttk.Label(self, style="Muted.TLabel", wraplength=wrap)
         self.message.pack(anchor="w", pady=(10, 0))
         self.problems = ttk.Label(self, style="Bad.TLabel", wraplength=wrap, justify="left")
@@ -276,7 +286,7 @@ class ImportDialog(tk.Toplevel):
             return
         self.import_button.state(["disabled"])
         self.close_button.configure(text="Close")
-        self.app.import_combo(entries, self._report, self._finished)
+        self.app.import_combo(entries, self._report, self._finished, self.code.get().strip())
 
     def _report(self, text: str, problems: list, finished: bool) -> None:
         if not self.winfo_exists():
@@ -368,7 +378,7 @@ class PasswordDialog(tk.Toplevel):
 
 
 class SettingsDialog(tk.Toplevel):
-    PAGES = ("Playing", "Roblox updates", "Appearance", "Security", "Backup")
+    PAGES = ("Playing", "Cookies", "Roblox updates", "Appearance", "Security", "Backup")
 
     def __init__(self, app: "App"):
         super().__init__(app.root, bg=BACKGROUND, padx=22, pady=18)
@@ -419,6 +429,24 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(row, text="Browse…", command=self._browse).pack(side="left", padx=(8, 0))
         ttk.Button(row, text="Clear", command=lambda: self.launcher.delete(0, "end")).pack(
             side="left", padx=(8, 0))
+
+        # Cookies
+        page = self.pages["Cookies"]
+        self.keep_alive = tk.BooleanVar(value=settings["keep_alive"])
+        self._section(page, "Keep cookies signed in", "While the app is open, it quietly uses each "
+                      "cookie every 25 minutes so Roblox keeps it alive. This stops cookies from "
+                      "going stale when you are not playing.", first=True)
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Checkbutton(row, text="Refresh my cookies every 25 minutes",
+                        variable=self.keep_alive).pack(side="left")
+        self.check_start = tk.BooleanVar(value=settings["check_on_start"])
+        self._section(page, "Check on open", "Checks every cookie in the background when the app "
+                      "opens, so you see which accounts are logged out before you try to play.")
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Checkbutton(row, text="Check all cookies when the app opens",
+                        variable=self.check_start).pack(side="left")
 
         # Roblox updates
         page = self.pages["Roblox updates"]
@@ -618,7 +646,8 @@ class SettingsDialog(tk.Toplevel):
         self.app.store.settings.update(
             multi_roblox=self.multi.get(), launcher=launcher, auto_update=self.auto.get(),
             auto_lock_minutes=self.lock_choices[self.lock_after.get()],
-            theme=THEME_NAMES[self.theme.get()])
+            theme=THEME_NAMES[self.theme.get()],
+            keep_alive=self.keep_alive.get(), check_on_start=self.check_start.get())
         self.app.save()
         self.app.say("Settings saved.")
         self.app.apply_theme()
@@ -638,6 +667,23 @@ def when(stamp: float) -> str:
     if days == 1:
         return f"Yesterday {clock}"
     return then.strftime("%b %d").replace(" 0", " ") if days < 300 else then.strftime("%b %Y")
+
+
+def ago(stamp: float) -> str:
+    seconds = max(0.0, time.time() - stamp)
+    if seconds < 90:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds / 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds / 3600)}h ago"
+    return f"{int(seconds / 86400)}d ago"
+
+
+def status_text(account: core.Account) -> str:
+    if account.last_checked and account.status in ("Active", "Expired"):
+        return f"{account.status} · {ago(account.last_checked)}"
+    return account.status
 
 
 def unlock(root: tk.Tk, store: core.Store) -> bool:
@@ -714,6 +760,9 @@ class App:
         if store.settings["auto_update"]:
             self.update_roblox()
         self.check_app_update()
+        self.root.after(25 * 60 * 1000, self._keep_alive_timer)
+        if store.settings["check_on_start"] and store.accounts:
+            self.root.after(1500, self.check_all)
         # Window objects may only be freed on this thread, so collect garbage here, not
         # whenever a background thread happens to trigger it.
         gc.disable()
@@ -738,7 +787,15 @@ class App:
             side="right", padx=(0, 8))
         ttk.Button(top, text="Settings", command=lambda: SettingsDialog(self)).pack(
             side="right", padx=(0, 8))
-        self.check_all_button = ttk.Button(top, text="Check all", command=self.check_all)
+        self.check_all_button = ttk.Menubutton(top, text="Cookies")
+        menu = tk.Menu(self.check_all_button, tearoff=0, bg=SURFACE, fg=TEXT,
+                       activebackground=SELECTED, activeforeground=SELECTED_TEXT, borderwidth=0)
+        menu.add_command(label="Check all now", command=self.check_all)
+        menu.add_command(label="Refresh expired cookies", command=self.refresh_expired)
+        menu.add_separator()
+        menu.add_command(label="Open Roblox security settings", command=self.open_security)
+        self.check_all_button["menu"] = menu
+        self.cookie_menu = menu
         self.check_all_button.pack(side="right", padx=(0, 8))
         self.top = top
         self.update_page = ""
@@ -830,7 +887,7 @@ class App:
                 values=(f"{account.display_name}\n@{account.username}"
                         + (f"  ·  {account.group}" if account.group else ""), account.note,
                         "–" if account.robux is None else f"R$ {account.robux:,}",
-                        when(account.last_played), account.status),
+                        when(account.last_played), status_text(account)),
                 tags=("expired",) if account.status == "Expired" else ())
         self.tree.selection_set([item for item in selected if self.tree.exists(item)])
         if self.tree.get_children():
@@ -921,7 +978,7 @@ class App:
                 account.cookie = client.cookie
                 if error is None:
                     account.status = "Active"
-                elif isinstance(error, (core.ExpiredCookie, core.NeedsBrowser)):
+                elif isinstance(error, (core.ExpiredCookie, core.NeedsBrowser, core.NeedsCode)):
                     account.status = "Expired"
             self.save()
             self.refresh()
@@ -965,7 +1022,7 @@ class App:
 
     # ---- actions ---------------------------------------------------------
 
-    def import_combo(self, entries: list, report, when_done) -> None:
+    def import_combo(self, entries: list, report, when_done, code: str = "") -> None:
         """Add many accounts from parsed username:password:cookie lines, one after another."""
         entries = list(entries)
         total = len(entries)
@@ -996,7 +1053,7 @@ class App:
                         person = None
                 if person is None:
                     if entry["username"] and entry["password"]:
-                        person, cookie = core.password_login(entry["username"], entry["password"])
+                        person, cookie = core.password_login(entry["username"], entry["password"], code)
                     else:
                         raise core.ExpiredCookie("the cookie did not work and there is no password "
                                                  "to sign in with")
@@ -1086,19 +1143,21 @@ class App:
             return
         self.check(accounts)
 
-    def check(self, accounts: list[core.Account] | None = None) -> None:
+    def check(self, accounts: list[core.Account] | None = None, quiet: bool = False) -> None:
         accounts = list(accounts if accounts is not None else self.selected_all())
         if not accounts:
             return
         total = len(accounts)
         problems: list[str] = []
         expired: list[str] = []
-        self.check_all_button.state(["disabled"])
+        if not quiet:
+            self.check_all_button.state(["disabled"])
 
         def next_account() -> None:
             if not accounts:
-                self.check_all_button.state(["!disabled"])
-                if total > 1:
+                if not quiet:
+                    self.check_all_button.state(["!disabled"])
+                if total > 1 and not quiet:
                     text = f"{total - len(problems) - len(expired)} of {total} cookies work."
                     if expired:
                         text += f" Expired: {', '.join(expired)}."
@@ -1111,25 +1170,30 @@ class App:
                 problems.append(account.display_name)
                 next_account()
                 return
-            self.say(f"Checking {account.display_name}" + (
-                f" ({total - len(accounts)} of {total})…" if total > 1 else "…"))
+            if not quiet:
+                self.say(f"Checking {account.display_name}" + (
+                    f" ({total - len(accounts)} of {total})…" if total > 1 else "…"))
 
             def done(person):
                 account.username = person["username"]
                 account.display_name = person["display_name"]
                 if person.get("robux") is not None:
                     account.robux = person["robux"]
+                account.last_checked = time.time()
                 self.save()
                 self.refresh()
-                self.say(f"The cookie for {account.display_name} works.")
+                if not quiet:
+                    self.say(f"The cookie for {account.display_name} works.")
                 self.root.after(300 if accounts else 0, next_account)
 
             def failed(error):
-                (expired if isinstance(error, core.ExpiredCookie) else problems).append(
+                account.last_checked = time.time()
+                (expired if isinstance(error, (core.ExpiredCookie, core.NeedsBrowser,
+                                               core.NeedsCode)) else problems).append(
                     account.display_name)
                 if total > 1:
                     self.root.after(300, next_account)
-                else:
+                elif not quiet:
                     self.check_all_button.state(["!disabled"])
 
             def work(client):
@@ -1140,6 +1204,64 @@ class App:
             self._run_for(account, work, done, failed)
 
         next_account()
+
+    def refresh_expired(self) -> None:
+        """Sign in again, from the saved password, for every Expired account that has one."""
+        targets = [a for a in self.store.accounts
+                   if a.status == "Expired" and a.password and a.user_id not in self.busy]
+        if not targets:
+            self.say("No expired accounts have a saved password to refresh from.")
+            return
+        total = len(targets)
+        fixed = [0]
+        problems: list[str] = []
+        self.check_all_button.state(["disabled"])
+
+        def nxt() -> None:
+            if not targets:
+                self.check_all_button.state(["!disabled"])
+                self.save()
+                self.refresh()
+                self.say(f"Refreshed {fixed[0]} of {total} expired cookies."
+                         + (f" Still stuck: {', '.join(problems)}." if problems else ""))
+                return
+            account = targets.pop(0)
+            self.say(f"Signing in {account.display_name} again ({total - len(targets)} of {total})…")
+
+            def done(result) -> None:
+                person, cookie = result
+                account.cookie = cookie
+                account.username = person["username"]
+                account.display_name = person["display_name"]
+                account.status = "Active"
+                account.last_checked = time.time()
+                fixed[0] += 1
+                self.save()
+                self.refresh()
+                self._load_avatar(account.user_id)
+                self.root.after(300, nxt)
+
+            def failed(error) -> None:
+                problems.append(f"{account.display_name} ({error})")
+                self.root.after(300, nxt)
+
+            self.run_task(lambda: core.password_login(account.username, account.password),
+                          done, failed)
+
+        nxt()
+
+    def open_security(self) -> None:
+        webbrowser.open("https://www.roblox.com/my/account#!/security")
+        self.say("Opened Roblox security settings in your browser. Sign in as the account you want "
+                 "to protect, then turn on 2-step verification and use Log out of all other sessions.")
+
+    def _keep_alive_timer(self) -> None:
+        if (self.store.settings["keep_alive"] and not self.locked and not self.launching
+                and not self.updating and not self.busy and self.store.accounts):
+            # only refresh cookies that still work; dead ones are left for Refresh expired
+            self.check([a for a in self.store.accounts if a.status != "Expired"], quiet=True)
+        if self.root.winfo_exists():
+            self.root.after(25 * 60 * 1000, self._keep_alive_timer)
 
     def apply_multi(self) -> None:
         if not self.store.settings["multi_roblox"]:

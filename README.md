@@ -77,3 +77,19 @@ Logging out in the browser cancels that cookie. To add a second account, use a p
 - **If Roblox asks for a captcha or a 2-step code**, it cannot be refreshed silently. The account is marked Expired, and you add it again with **Log in with Roblox**.
 - Passwords are stored encrypted in the same file as the cookies, which opens only with your app password on this PC (backups open on any PC with the password).
 - **A password only helps while it is correct.** If you buy an account and the seller still knows the password, they can keep invalidating your cookie. Logging in once and turning on 2-step verification is the only way to fully control it.
+
+## More cookie tools (1.8.0)
+
+The **Cookies** button at the top holds:
+- **Check all now** — tests every cookie and marks the dead ones.
+- **Refresh expired cookies** — signs in again, from the saved password, for every Expired account that has one.
+- **Open Roblox security settings** — opens the page where you turn on 2-step verification and log out other sessions. This is the only real fix when someone else keeps the password.
+
+In **Settings → Cookies**:
+- **Keep cookies signed in** uses each cookie every 25 minutes while the app is open, so they do not go stale from disuse.
+- **Check on open** checks every cookie in the background when the app starts.
+
+Other changes:
+- The **Cookie** column now shows when each cookie was last checked (for example "Active · 5m ago").
+- Failures say more: "logged out", "blocked (403)", "no internet", and so on.
+- **Import** has a **2-step code** box. If an account uses 2-step verification, type its current 6-digit code and import again. This step is experimental; if it does not go through, use **Log in with Roblox** for that account. A captcha still cannot be answered without the login window.

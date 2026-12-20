@@ -29,6 +29,15 @@ class NeedsBrowser(AppError):
     """Roblox will only refresh this from a real login window (captcha or 2-step)."""
 
 
+class NeedsCode(AppError):
+    """Roblox wants this account's 2-step code to finish signing in."""
+
+    def __init__(self, message: str, username: str = "", user_id: int = 0,
+                 ticket: str = "", media: str = "Authenticator"):
+        super().__init__(message)
+        self.username, self.user_id, self.ticket, self.media = username, user_id, ticket, media
+
+
 class ExpiredCookie(AppError):
     """Roblox no longer accepts this cookie."""
 
@@ -99,6 +108,7 @@ class Account:
     last_played: float = 0  # when the app last launched it (seconds since 1970)
     group: str = ""
     password: str = field(default="", repr=False)  # only set if you chose to save it
+    last_checked: float = 0  # when its cookie was last confirmed or refreshed
 
 
 def default_data_file() -> Path:
@@ -111,7 +121,8 @@ def default_data_file() -> Path:
 _MAGIC = b"RBXAM2\0\0"  # marks a file that is locked with a password
 _SALT_SIZE = 16
 DEFAULT_SETTINGS = {"multi_roblox": False, "launcher": "", "auto_update": False,
-                    "auto_lock_minutes": 10, "theme": "dark"}
+                    "auto_lock_minutes": 10, "theme": "dark",
+                    "keep_alive": False, "check_on_start": False}
 
 
 def _hash_password(password: str, salt: bytes) -> bytes:
@@ -435,7 +446,8 @@ class RobloxClient:
         status, reply_headers, reply = _send(method, url, all_headers, body)
         self._take_new_cookie(reply_headers)
         if status == 401:
-            raise ExpiredCookie("Roblox no longer accepts this cookie. Add the account again.")
+            raise ExpiredCookie("Roblox says this cookie is logged out. It was signed out, or "
+                                "replaced when someone signed in to the account.")
         if status == 429:
             raise AppError("Roblox is limiting requests. Wait a minute and try again.")
         return status, reply_headers, reply
@@ -450,8 +462,11 @@ class RobloxClient:
 
     def who_am_i(self) -> dict:
         status, _, reply = self._call("GET", "https://users.roblox.com/v1/users/authenticated")
+        if status == 403:
+            raise AppError("Roblox blocked the check (403). It may be protecting the account or "
+                           "rate-limiting; wait a minute and try again.")
         if status != 200:
-            raise AppError(f"Roblox returned an unexpected answer (code {status}).")
+            raise AppError(f"Roblox gave an answer this app did not expect (code {status}).")
         try:
             data = json.loads(reply)
             return {
@@ -586,24 +601,34 @@ def _cookie_from_headers(headers) -> str | None:
     return None
 
 
-def password_login(username: str, password: str) -> tuple[dict, str]:
+def password_login(username: str, password: str, code: str = "") -> tuple[dict, str]:
     """Log in with a username and password to get a fresh cookie. Returns (who, cookie).
 
-    Raises NeedsBrowser when Roblox wants a captcha or 2-step code, which only the real
-    login window can answer."""
+    Raises NeedsBrowser when Roblox wants a captcha (only the real login window can answer),
+    and NeedsCode when it wants a 2-step code that was not supplied."""
     url = "https://auth.roblox.com/v2/login"
     headers = {"Content-Type": "application/json", "Referer": "https://www.roblox.com/",
                "Origin": "https://www.roblox.com", "User-Agent": USER_AGENT}
     body = json.dumps({"ctype": "Username", "cvalue": username, "password": password}).encode()
     status, reply_headers, reply = _send("POST", url, headers, body)
-    token = reply_headers.get("x-csrf-token")
-    if status == 403 and token:  # Roblox hands out the token on the first try
-        headers["X-CSRF-TOKEN"] = token
+    csrf = reply_headers.get("x-csrf-token")
+    if status == 403 and csrf:  # Roblox hands out the token on the first try
+        headers["X-CSRF-TOKEN"] = csrf
         status, reply_headers, reply = _send("POST", url, headers, body)
-    if reply_headers.get("rblx-challenge-id") or status in (403, 429) and b"challenge" in reply.lower():
-        raise NeedsBrowser(f"Roblox asked for a captcha or 2-step code for {username}. "
+    if reply_headers.get("rblx-challenge-id"):
+        raise NeedsBrowser(f"Roblox asked for a captcha for {username}. "
                            "Add this account with Log in with Roblox instead.")
     if status == 200:
+        data = _json_or_empty(reply)
+        two_step = data.get("twoStepVerificationData")
+        if two_step:
+            user_id = int((data.get("user") or {}).get("id") or 0)
+            ticket = str(two_step.get("ticket", ""))
+            media = str(two_step.get("mediaType", "Authenticator"))
+            if not code:
+                raise NeedsCode(f"{username} uses 2-step verification. Enter its 6-digit code.",
+                                username, user_id, ticket, media)
+            return _finish_two_step(username, password, user_id, ticket, media, headers, code)
         cookie = _cookie_from_headers(reply_headers)
         if cookie:
             client = RobloxClient(clean_cookie(cookie))
@@ -611,13 +636,45 @@ def password_login(username: str, password: str) -> tuple[dict, str]:
         raise NeedsBrowser(f"Roblox needs an extra step to finish signing in {username}. "
                            "Add this account with Log in with Roblox instead.")
     message = f"Roblox would not sign in {username}."
-    try:
-        errors = json.loads(reply).get("errors")
-        if errors:
+    errors = _json_or_empty(reply).get("errors")
+    if errors:
+        try:
             message = f"{username}: {errors[0].get('message', message)}"
-    except (ValueError, AttributeError, TypeError, IndexError):
-        pass
+        except (AttributeError, TypeError, IndexError):
+            pass
     raise AppError(message)
+
+
+def _json_or_empty(reply: bytes) -> dict:
+    try:
+        value = json.loads(reply)
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _finish_two_step(username, password, user_id, ticket, media, headers, code) -> tuple[dict, str]:
+    """Verify a 2-step code and finish the login. Experimental: falls back to the browser."""
+    try:
+        verify = (f"https://twostepverification.roblox.com/v1/users/{user_id}"
+                  f"/challenges/{media.lower()}/verify")
+        payload = json.dumps({"challengeId": ticket, "actionType": "Login", "code": code}).encode()
+        status, _, reply = _send("POST", verify, headers, payload)
+        verification = _json_or_empty(reply).get("verificationToken")
+        if status != 200 or not verification:
+            raise NeedsBrowser("")  # handled below
+        done = json.dumps({"ctype": "Username", "cvalue": username, "password": password,
+                           "secureAuthenticationIntent": None, "challengeId": ticket,
+                           "verificationToken": verification}).encode()
+        status, reply_headers, _ = _send("POST", "https://auth.roblox.com/v2/login", headers, done)
+        cookie = _cookie_from_headers(reply_headers)
+        if status == 200 and cookie:
+            client = RobloxClient(clean_cookie(cookie))
+            return client.who_am_i(), client.cookie
+    except AppError:
+        pass
+    raise NeedsBrowser(f"The 2-step sign-in for {username} did not finish. The code may be wrong or "
+                       "expired, or Roblox changed this step. Use Log in with Roblox instead.")
 
 
 def identify(text: str) -> tuple[dict, str]:
