@@ -69,3 +69,11 @@ Logging out in the browser cancels that cookie. To add a second account, use a p
 - **Groups**: select accounts, choose **Set group**, and type a name such as `Alts`. Pick a group from the list at the top to show only it, with all of its accounts selected and ready to launch.
 - **Drag to reorder**: drag an account up or down the list. Clear the search and show All accounts first.
 - **Auto-rejoin**: tick it before **Launch game**. If one of those Roblox windows closes or crashes, the app launches that account into the same game again, about 10 seconds later. It stops for an account after 5 rejoins in an hour. Untick it, or use **Close all Roblox**, before closing Roblox on purpose. It does not notice when Roblox shows a "Disconnected" message but stays open.
+
+## Importing a list and auto-refresh
+
+- **Import list** (top of the window) opens a box where you paste accounts, one per line, as `username:password:cookie`. You can leave out either the cookie or the password. A line with only `username:password` works only when Roblox does not ask for a captcha.
+- **Saving the password** (from the list) lets the app refresh the cookie by itself. When a saved cookie stops working during a launch or check, the app signs in again with the password to get a new one.
+- **If Roblox asks for a captcha or a 2-step code**, it cannot be refreshed silently. The account is marked Expired, and you add it again with **Log in with Roblox**.
+- Passwords are stored encrypted in the same file as the cookies, which opens only with your app password on this PC (backups open on any PC with the password).
+- **A password only helps while it is correct.** If you buy an account and the seller still knows the password, they can keep invalidating your cookie. Logging in once and turning on 2-step verification is the only way to fully control it.

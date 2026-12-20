@@ -17,7 +17,7 @@ import login
 import player
 
 APP_NAME = "Roblox Account Manager"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 # GitHub repository ("owner/name") whose releases announce new versions. Empty turns the check off.
 UPDATE_REPO = "Sukiiiiza/roblox-account-manager"
 CLEAR_AFTER_SECONDS = 30
@@ -222,6 +222,73 @@ class AddDialog(tk.Toplevel):
 
     def _show(self, text: str, bad: bool = False) -> None:
         self.message.configure(text=text, style="Bad.TLabel" if bad else "Muted.TLabel")
+
+
+class ImportDialog(tk.Toplevel):
+    """Paste many accounts as username:password:cookie lines."""
+
+    def __init__(self, app: "App"):
+        super().__init__(app.root, bg=BACKGROUND, padx=22, pady=18)
+        self.app = app
+        self.title("Import a list")
+        self.transient(app.root)
+        self.resizable(False, False)
+        wrap = int(520 * app.scale)
+        ttk.Label(self, text="Import a list of accounts", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            self, style="Muted.TLabel", justify="left", wraplength=wrap,
+            text="One account per line, as username:password:cookie. You can leave out either "
+                 "the cookie or the password, but a line with only a username and password works "
+                 "only if Roblox does not ask for a captcha. Saving the password lets the app "
+                 "refresh the cookie by itself when it stops working. Everything is stored "
+                 "encrypted on this PC.").pack(anchor="w", pady=(6, 10))
+
+        holder = tk.Frame(self, bg=RAISED, highlightthickness=0)
+        holder.pack(fill="both", expand=True)
+        self.text = tk.Text(holder, height=9, width=64, bg=SURFACE, fg=TEXT, insertbackground=TEXT,
+                            relief="flat", padx=8, pady=8, wrap="none", font=(FONT, 10))
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+
+        self.message = ttk.Label(self, style="Muted.TLabel", wraplength=wrap)
+        self.message.pack(anchor="w", pady=(10, 0))
+        self.problems = ttk.Label(self, style="Bad.TLabel", wraplength=wrap, justify="left")
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", pady=(10, 0))
+        self.import_button = ttk.Button(buttons, text="Import", style="Accent.TButton",
+                                        command=self._import)
+        self.import_button.pack(side="right")
+        self.close_button = ttk.Button(buttons, text="Cancel", command=self.destroy)
+        self.close_button.pack(side="right", padx=(0, 8))
+        self.bind("<Escape>", lambda _: self.destroy())
+        self.geometry(f"+{app.root.winfo_rootx() + 50}+{app.root.winfo_rooty() + 30}")
+        dark_title_bar(self)
+        self.grab_set()
+        self.text.focus_set()
+
+    def _import(self) -> None:
+        entries = core.parse_combo(self.text.get("1.0", "end"))
+        if not entries:
+            self._report("Paste at least one account first.", [], finished=True)
+            return
+        self.import_button.state(["disabled"])
+        self.close_button.configure(text="Close")
+        self.app.import_combo(entries, self._report, self._finished)
+
+    def _report(self, text: str, problems: list, finished: bool) -> None:
+        if not self.winfo_exists():
+            return
+        self.message.configure(text=text)
+        if problems:
+            self.problems.configure(text="Could not add:\n" + "\n".join(problems[:12]))
+            self.problems.pack(anchor="w", pady=(8, 0))
+
+    def _finished(self) -> None:
+        if self.winfo_exists():
+            self.import_button.state(["!disabled"])
 
 
 class PasswordDialog(tk.Toplevel):
@@ -667,6 +734,8 @@ class App:
         self.group_filter.bind("<<ComboboxSelected>>", lambda _: self._pick_group())
         ttk.Button(top, text="Add account", style="Accent.TButton",
                    command=lambda: AddDialog(self)).pack(side="right")
+        ttk.Button(top, text="Import list", command=lambda: ImportDialog(self)).pack(
+            side="right", padx=(0, 8))
         ttk.Button(top, text="Settings", command=lambda: SettingsDialog(self)).pack(
             side="right", padx=(0, 8))
         self.check_all_button = ttk.Button(top, text="Check all", command=self.check_all)
@@ -852,7 +921,7 @@ class App:
                 account.cookie = client.cookie
                 if error is None:
                     account.status = "Active"
-                elif isinstance(error, core.ExpiredCookie):
+                elif isinstance(error, (core.ExpiredCookie, core.NeedsBrowser)):
                     account.status = "Expired"
             self.save()
             self.refresh()
@@ -867,7 +936,19 @@ class App:
             if on_error:
                 on_error(error)
 
-        self.run_task(lambda: work(client), succeeded, failed)
+        def attempt():
+            try:
+                return work(client)
+            except core.ExpiredCookie:
+                if not account.password:
+                    raise
+                self.results.put((self.say, f"{account.display_name}'s cookie stopped working. "
+                                  "Refreshing it from the saved password…"))
+                _, new_cookie = core.password_login(account.username, account.password)
+                client.cookie = new_cookie
+                return work(client)  # the refreshed cookie retries the original action
+
+        self.run_task(attempt, succeeded, failed)
 
     def _load_avatar(self, user_id: int) -> None:
         def done(png):
@@ -883,6 +964,63 @@ class App:
         self.run_task(lambda: core.fetch_avatar(user_id), done, lambda _: None)
 
     # ---- actions ---------------------------------------------------------
+
+    def import_combo(self, entries: list, report, when_done) -> None:
+        """Add many accounts from parsed username:password:cookie lines, one after another."""
+        entries = list(entries)
+        total = len(entries)
+        added = updated = 0
+        problems: list[str] = []
+
+        def nxt() -> None:
+            nonlocal added, updated
+            if not entries:
+                if added or updated:
+                    self.save()
+                    self.refresh()
+                report(f"Done. {added} added, {updated} updated"
+                       + (f", {len(problems)} could not be added." if problems else "."),
+                       problems, finished=True)
+                when_done()
+                return
+            entry = entries.pop(0)
+            label = entry["username"] or "a cookie"
+            report(f"Importing {label} ({total - len(entries)} of {total})…", problems, finished=False)
+
+            def work():
+                person = cookie = None
+                if entry["cookie"]:
+                    try:
+                        person, cookie = core.identify(entry["cookie"])
+                    except core.ExpiredCookie:
+                        person = None
+                if person is None:
+                    if entry["username"] and entry["password"]:
+                        person, cookie = core.password_login(entry["username"], entry["password"])
+                    else:
+                        raise core.ExpiredCookie("the cookie did not work and there is no password "
+                                                 "to sign in with")
+                return person, cookie
+
+            def done(result) -> None:
+                nonlocal added, updated
+                person, cookie = result
+                account = core.Account(cookie=cookie, status="Active",
+                                       password=entry["password"], **person)
+                if self.store.upsert(account):
+                    added += 1
+                else:
+                    updated += 1
+                self._load_avatar(person["user_id"])
+                nxt()
+
+            def failed(error) -> None:
+                problems.append(f"{label}: {error}")
+                nxt()
+
+            self.run_task(work, done, failed)
+
+        nxt()
 
     def account_added(self, account: core.Account) -> None:
         is_new = self.store.upsert(account)

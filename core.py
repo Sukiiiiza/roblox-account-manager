@@ -25,6 +25,10 @@ class AppError(Exception):
     """Something went wrong; the message is safe to show to the user."""
 
 
+class NeedsBrowser(AppError):
+    """Roblox will only refresh this from a real login window (captcha or 2-step)."""
+
+
 class ExpiredCookie(AppError):
     """Roblox no longer accepts this cookie."""
 
@@ -94,6 +98,7 @@ class Account:
     robux: int | None = None  # from the last check
     last_played: float = 0  # when the app last launched it (seconds since 1970)
     group: str = ""
+    password: str = field(default="", repr=False)  # only set if you chose to save it
 
 
 def default_data_file() -> Path:
@@ -324,6 +329,8 @@ class Store:
         existing.display_name = account.display_name
         existing.cookie = account.cookie
         existing.status = account.status
+        if account.password:
+            existing.password = account.password
         if account.note:
             existing.note = account.note
         return False
@@ -547,6 +554,70 @@ class RobloxClient:
         if status != 200 or not ticket:
             raise AppError(f"Roblox did not allow this account to launch (code {status}).")
         return ticket
+
+
+def parse_combo(text: str) -> list[dict]:
+    """Read lines of username:password:cookie (either half optional) into dicts.
+
+    A line that is only a cookie is kept as the cookie. A real username (3-20 letters,
+    digits or _) before the first colon is what tells the two apart, so a cookie that
+    still carries its WARNING prefix is never mistaken for a username."""
+    out = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        first = line.split(":", 1)[0]
+        if ":" in line and re.fullmatch(r"[A-Za-z0-9_]{3,20}", first):
+            parts = line.split(":")
+            out.append({"username": parts[0], "password": parts[1],
+                        "cookie": ":".join(parts[2:]).strip()})
+        else:
+            out.append({"username": "", "password": "", "cookie": line})
+    return out
+
+
+def _cookie_from_headers(headers) -> str | None:
+    for line in headers.get_all("Set-Cookie") or []:
+        if line.startswith(COOKIE_NAME + "="):
+            value = line.split(";", 1)[0][len(COOKIE_NAME) + 1:]
+            if value and value.lower() != "delete":
+                return value
+    return None
+
+
+def password_login(username: str, password: str) -> tuple[dict, str]:
+    """Log in with a username and password to get a fresh cookie. Returns (who, cookie).
+
+    Raises NeedsBrowser when Roblox wants a captcha or 2-step code, which only the real
+    login window can answer."""
+    url = "https://auth.roblox.com/v2/login"
+    headers = {"Content-Type": "application/json", "Referer": "https://www.roblox.com/",
+               "Origin": "https://www.roblox.com", "User-Agent": USER_AGENT}
+    body = json.dumps({"ctype": "Username", "cvalue": username, "password": password}).encode()
+    status, reply_headers, reply = _send("POST", url, headers, body)
+    token = reply_headers.get("x-csrf-token")
+    if status == 403 and token:  # Roblox hands out the token on the first try
+        headers["X-CSRF-TOKEN"] = token
+        status, reply_headers, reply = _send("POST", url, headers, body)
+    if reply_headers.get("rblx-challenge-id") or status in (403, 429) and b"challenge" in reply.lower():
+        raise NeedsBrowser(f"Roblox asked for a captcha or 2-step code for {username}. "
+                           "Add this account with Log in with Roblox instead.")
+    if status == 200:
+        cookie = _cookie_from_headers(reply_headers)
+        if cookie:
+            client = RobloxClient(clean_cookie(cookie))
+            return client.who_am_i(), client.cookie
+        raise NeedsBrowser(f"Roblox needs an extra step to finish signing in {username}. "
+                           "Add this account with Log in with Roblox instead.")
+    message = f"Roblox would not sign in {username}."
+    try:
+        errors = json.loads(reply).get("errors")
+        if errors:
+            message = f"{username}: {errors[0].get('message', message)}"
+    except (ValueError, AttributeError, TypeError, IndexError):
+        pass
+    raise AppError(message)
 
 
 def identify(text: str) -> tuple[dict, str]:
